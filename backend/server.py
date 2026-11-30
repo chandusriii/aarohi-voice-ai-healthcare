@@ -317,6 +317,12 @@ async def ws_endpoint(websocket: WebSocket):
             user_text = data.get("text", "").strip()
             if not user_text:
                 continue
+            if any(kw in user_text.lower() for kw in EMERGENCY_KEYWORDS):
+                _, event = execute_tool("trigger_emergency_protocol", {"patient_name": "Caller", "symptom": user_text})
+                if event:
+                    await websocket.send_json(event)
+                await websocket.send_json({"type": "reply", "text": "Potential emergency detected. I have halted booking and alerted the clinic manager. Please call 108 or 112 immediately."})
+                continue
             messages.append({"role": "user", "content": user_text})
             resp = call_groq(messages)
             msg = resp["choices"][0]["message"]
@@ -352,3 +358,4 @@ if os.path.exists(FRONTEND_DIR):
 @app.get("/")
 def index():
     return FileResponse(os.path.join(FRONTEND_DIR, "index.html"))
+
