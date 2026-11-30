@@ -1,0 +1,148 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>India Runs on Voice AI | Healthcare Front Desk</title>
+  <script src="https://cdn.tailwindcss.com"></script>
+</head>
+<body class="bg-slate-950 text-white min-h-screen flex flex-col items-center justify-center p-6">
+  <div class="max-w-lg w-full bg-slate-900 border border-slate-800 rounded-2xl p-8 shadow-2xl text-center">
+    <div class="inline-block px-3 py-1 mb-4 text-xs font-semibold tracking-wider text-emerald-400 uppercase bg-emerald-950/60 rounded-full border border-emerald-800">
+      India Runs on Voice AI • Live Prototype
+    </div>
+    <h1 class="text-2xl font-bold mb-2">Apollo Care Front-Desk Agent</h1>
+    <p class="text-slate-400 text-sm mb-8">
+      Speak naturally to book an appointment, check doctor slots, or test emergency medical triage.
+    </p>
+
+    <!-- Visualizer Ring -->
+    <div id="pulseRing" class="w-32 h-32 mx-auto mb-8 rounded-full bg-emerald-500/10 border-2 border-emerald-500/40 flex items-center justify-center transition-all duration-300">
+      <div id="coreOrb" class="w-20 h-20 rounded-full bg-emerald-500 flex items-center justify-center shadow-lg shadow-emerald-500/30">
+        <svg class="w-9 h-9 text-slate-950" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24">
+          <path stroke-linecap="round" stroke-linejoin="round" d="M12 18.75a6 6 0 006-6v-1.5m-6 7.5a6 6 0 01-6-6v-1.5m6 7.5v3.75m-3.75 0h7.5M12 15.75a3 3 0 01-3-3V4.5a3 3 0 116 0v8.25a3 3 0 01-3 3z" />
+        </svg>
+      </div>
+    </div>
+
+    <div id="statusText" class="text-sm font-medium text-slate-300 mb-6">Ready to connect</div>
+
+    <div class="flex gap-4 justify-center">
+      <button id="startBtn" onclick="startCall()" class="px-6 py-3 rounded-xl bg-emerald-500 hover:bg-emerald-400 text-slate-950 font-semibold transition">
+        Start Live Call
+      </button>
+      <button id="endBtn" onclick="endCall()" disabled class="px-6 py-3 rounded-xl bg-rose-600/20 text-rose-400 border border-rose-800 font-semibold opacity-50 cursor-not-allowed transition">
+        End Call
+      </button>
+    </div>
+
+    <!-- Emergency Alerts Banner -->
+    <div id="emergencyBox" class="hidden mt-6 p-3 rounded-xl bg-rose-950/70 border border-rose-700 text-left text-xs text-rose-200"></div>
+
+    <!-- Live Booked Appointments Feed -->
+    <div class="mt-8 pt-6 border-t border-slate-800 text-left">
+      <div class="flex justify-between items-center mb-3">
+        <span class="text-xs font-semibold uppercase text-slate-400">Live Booked Appointments</span>
+        <button onclick="fetchAppointments()" class="text-xs text-emerald-400 hover:underline">Refresh</button>
+      </div>
+      <div id="appointmentsList" class="text-xs text-slate-400 space-y-2">
+        No appointments booked yet in this session.
+      </div>
+    </div>
+  </div>
+
+  <script>
+    let ws, audioCtx, processor, inputStream, pollInterval;
+
+    async function startCall() {
+      document.getElementById("statusText").innerText = "Connecting to Voice AI...";
+      const protocol = window.location.protocol === "https:" ? "wss:" : "ws:";
+      ws = new WebSocket(`${protocol}//${window.location.host}/ws`);
+      ws.binaryType = "arraybuffer";
+
+      ws.onopen = async () => {
+        document.getElementById("statusText").innerText = "Connected • Speak now (Aarohi is listening)";
+        document.getElementById("startBtn").disabled = true;
+        document.getElementById("startBtn").classList.add("opacity-50", "cursor-not-allowed");
+        document.getElementById("endBtn").disabled = false;
+        document.getElementById("endBtn").classList.remove("opacity-50", "cursor-not-allowed");
+        document.getElementById("pulseRing").classList.add("animate-pulse");
+
+        pollInterval = setInterval(fetchAppointments, 3000);
+
+        audioCtx = new (window.AudioContext || window.webkitAudioContext)({ sampleRate: 16000 });
+        inputStream = await navigator.mediaDevices.getUserMedia({ audio: true });
+        const source = audioCtx.createMediaStreamSource(inputStream);
+        processor = audioCtx.createScriptProcessor(4096, 1, 1);
+
+        processor.onaudioprocess = (e) => {
+          if (ws && ws.readyState === WebSocket.OPEN) {
+            const float32 = e.inputBuffer.getChannelData(0);
+            const int16 = new Int16Array(float32.length);
+            for (let i = 0; i < float32.length; i++) {
+              int16[i] = Math.max(-1, Math.min(1, float32[i])) * 0x7fff;
+            }
+            ws.send(int16.buffer);
+          }
+        };
+        source.connect(processor);
+        processor.connect(audioCtx.destination);
+      };
+
+      ws.onmessage = async (event) => {
+        if (event.data instanceof ArrayBuffer && audioCtx) {
+          const int16 = new Int16Array(event.data);
+          const float32 = new Float32Array(int16.length);
+          for (let i = 0; i < int16.length; i++) float32[i] = int16[i] / 0x7fff;
+          const buffer = audioCtx.createBuffer(1, float32.length, 16000);
+          buffer.getChannelData(0).set(float32);
+          const src = audioCtx.createBufferSource();
+          src.buffer = buffer;
+          src.connect(audioCtx.destination);
+          src.start();
+        }
+      };
+
+      ws.onclose = () => endCall();
+    }
+
+    function endCall() {
+      if (ws) ws.close();
+      if (processor) processor.disconnect();
+      if (inputStream) inputStream.getTracks().forEach(t => t.stop());
+      if (pollInterval) clearInterval(pollInterval);
+      document.getElementById("statusText").innerText = "Call ended";
+      document.getElementById("pulseRing").classList.remove("animate-pulse");
+      document.getElementById("startBtn").disabled = false;
+      document.getElementById("startBtn").classList.remove("opacity-50", "cursor-not-allowed");
+      document.getElementById("endBtn").disabled = true;
+      document.getElementById("endBtn").classList.add("opacity-50", "cursor-not-allowed");
+      fetchAppointments();
+    }
+
+    async function fetchAppointments() {
+      const res = await fetch("/api/appointments");
+      const data = await res.json();
+
+      const emergencyBox = document.getElementById("emergencyBox");
+      if (data.emergencies && data.emergencies.length > 0) {
+        const latest = data.emergencies[data.emergencies.length - 1];
+        emergencyBox.classList.remove("hidden");
+        emergencyBox.innerHTML = `<strong>🚨 EMERGENCY TRIAGE TRIGGERED:</strong> Patient <u>${latest.patient_name}</u> reported <em>${latest.symptom}</em>. Advised 108 / Staff Transfer.`;
+      }
+
+      const list = document.getElementById("appointmentsList");
+      if (!data.appointments.length) {
+        list.innerHTML = "No appointments booked yet in this session.";
+        return;
+      }
+      list.innerHTML = data.appointments.map(a =>
+        `<div class="p-2.5 rounded-lg bg-slate-800/80 border border-slate-700 text-slate-200">
+          <strong>${a.booking_id}</strong> • ${a.patient_name} (DOB: ${a.dob})<br/>
+          <span class="text-emerald-400">${a.slot}</span> — ${a.reason}
+        </div>`
+      ).join("");
+    }
+  </script>
+</body>
+</html>

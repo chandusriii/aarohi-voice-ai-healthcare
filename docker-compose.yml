@@ -1,0 +1,16 @@
+﻿services:
+  voice-health-agent:
+    build:
+      context: ./backend
+    container_name: india_voice_ai_health
+    ports:
+      - "3000:8000"
+      - "8000:8000"
+    environment:
+      - GROQ_API_KEY=${GROQ_API_KEY:-}
+      - GROQ_MODEL=${GROQ_MODEL:-openai/gpt-oss-120b}
+      - EMERGENCY_HELPLINE=${EMERGENCY_HELPLINE:-108}
+      - CLINIC_TIMEZONE=${CLINIC_TIMEZONE:-Asia/Kolkata}
+    volumes:
+      - ./backend:/app
+    restart: unless-stopped

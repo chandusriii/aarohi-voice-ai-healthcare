@@ -1,0 +1,7 @@
+fastapi==0.115.0
+uvicorn[standard]==0.30.6
+websockets==13.1
+python-dotenv==1.0.1
+pipecat-ai[silero,deepgram,openai,elevenlabs]==0.0.48
+loguru==0.7.2
+twilio==9.3.2

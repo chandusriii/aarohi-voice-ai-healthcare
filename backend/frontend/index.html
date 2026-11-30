@@ -1,0 +1,147 @@
+﻿<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <title>Aarohi AI — Apollo Care Clinic Front Desk</title>
+  <style>
+    body { font-family: system-ui, sans-serif; background: #0f172a; color: #f8fafc; max-width: 780px; margin: 30px auto; padding: 0 20px; }
+    .card { background: #1e293b; border-radius: 14px; padding: 24px; margin-bottom: 20px; border: 1px solid #334155; }
+    h1 { margin: 0 0 6px; font-size: 1.5rem; color: #38bdf8; }
+    .sub { color: #94a3b8; font-size: 0.9rem; margin-bottom: 18px; }
+    button { background: #0284c7; color: white; border: none; padding: 12px 22px; border-radius: 8px; font-size: 1rem; font-weight: 600; cursor: pointer; }
+    button.end { background: #dc2626; }
+    #status { display: inline-block; margin-left: 14px; font-weight: 600; color: #34d399; }
+    #emergencyBanner { display: none; background: #7f1d1d; border: 2px solid #ef4444; color: #fecaca; padding: 16px; border-radius: 10px; font-weight: 700; margin-bottom: 18px; }
+    #transcript { height: 260px; overflow-y: auto; background: #0f172a; padding: 14px; border-radius: 10px; border: 1px solid #334155; display: flex; flex-direction: column; gap: 10px; }
+    .msg { padding: 10px 14px; border-radius: 10px; max-width: 82%; line-height: 1.4; }
+    .bot { background: #1e3a8a; align-self: flex-start; }
+    .user { background: #065f46; align-self: flex-end; }
+    .row { display: flex; gap: 8px; margin-top: 12px; }
+    input { flex: 1; padding: 10px 14px; border-radius: 8px; border: 1px solid #475569; background: #0f172a; color: white; }
+    table { width: 100%; border-collapse: collapse; margin-top: 10px; font-size: 0.9rem; }
+    th, td { text-align: left; padding: 10px; border-bottom: 1px solid #334155; }
+    th { color: #94a3b8; }
+  </style>
+</head>
+<body>
+  <div id="emergencyBanner">CRITICAL EMERGENCY ALERT TRIGGERED — Advising caller to dial 108 immediately & alerting on-duty medical staff!</div>
+
+  <div class="card">
+    <h1>Apollo Care Clinic — Aarohi Voice Receptionist</h1>
+    <div class="sub">Real-Time Clinical Intake, Emergency Triage & Appointment Scheduling</div>
+    <button id="callBtn" onclick="toggleCall()">Start Live Call</button>
+    <span id="status">Ready</span>
+
+    <div id="transcript" style="margin-top: 16px;"></div>
+
+    <div class="row">
+      <input id="textInput" placeholder="Speak into mic or type here and press Enter..." onkeydown="if(event.key==='Enter') sendText()" />
+      <button onclick="sendText()">Send</button>
+    </div>
+  </div>
+
+  <div class="card">
+    <h2 style="margin-top:0; font-size:1.1rem; color:#38bdf8;">Confirmed Appointments</h2>
+    <table>
+      <thead><tr><th>ID</th><th>Patient</th><th>DOB</th><th>Reason</th><th>Slot</th></tr></thead>
+      <tbody id="aptBody"><tr><td colspan="5" style="color:#64748b;">No appointments booked yet.</td></tr></tbody>
+    </table>
+  </div>
+
+<script>
+let ws = null, recognition = null, inCall = false;
+
+function addMsg(role, text) {
+  const box = document.getElementById("transcript");
+  const div = document.createElement("div");
+  div.className = "msg " + role;
+  div.textContent = (role === "bot" ? "Aarohi: " : "You: ") + text;
+  box.appendChild(div);
+  box.scrollTop = box.scrollHeight;
+}
+
+function speak(text) {
+  window.speechSynthesis.cancel();
+  const u = new SpeechSynthesisUtterance(text);
+  u.lang = "en-IN";
+  u.rate = 1.02;
+  u.onend = () => { if (inCall && recognition) { try { recognition.start(); } catch(e){} } };
+  window.speechSynthesis.speak(u);
+}
+
+function toggleCall() {
+  if (inCall) {
+    inCall = false;
+    if (recognition) recognition.stop();
+    if (ws) ws.close();
+    window.speechSynthesis.cancel();
+    document.getElementById("callBtn").textContent = "Start Live Call";
+    document.getElementById("callBtn").className = "";
+    document.getElementById("status").textContent = "Call Ended";
+    return;
+  }
+
+  inCall = true;
+  document.getElementById("emergencyBanner").style.display = "none";
+  document.getElementById("transcript").innerHTML = "";
+  document.getElementById("callBtn").textContent = "End Call";
+  document.getElementById("callBtn").className = "end";
+  document.getElementById("status").textContent = "Connecting...";
+
+  const proto = location.protocol === "https:" ? "wss://" : "ws://";
+  ws = new WebSocket(proto + location.host + "/ws");
+
+  const SpeechRec = window.SpeechRecognition || window.webkitSpeechRecognition;
+  if (SpeechRec) {
+    recognition = new SpeechRec();
+    recognition.lang = "en-IN";
+    recognition.interimResults = false;
+    recognition.onresult = (e) => {
+      const said = e.results[0][0].transcript;
+      addMsg("user", said);
+      ws.send(JSON.stringify({ text: said }));
+    };
+    recognition.onend = () => {
+      if (inCall && !window.speechSynthesis.speaking) {
+        try { recognition.start(); } catch(e){}
+      }
+    };
+  }
+
+  ws.onopen = () => { document.getElementById("status").textContent = "Live • Listening"; };
+  ws.onmessage = (e) => {
+    const data = JSON.parse(e.data);
+    if (data.type === "reply") {
+      addMsg("bot", data.text);
+      speak(data.text);
+    } else if (data.type === "booked") {
+      refreshAppointments();
+    } else if (data.type === "emergency") {
+      document.getElementById("emergencyBanner").style.display = "block";
+    } else if (data.type === "error") {
+      addMsg("bot", "[Error: " + data.text + "]");
+    }
+  };
+}
+
+function sendText() {
+  const inp = document.getElementById("textInput");
+  const val = inp.value.trim();
+  if (!val || !ws || ws.readyState !== 1) return;
+  addMsg("user", val);
+  ws.send(JSON.stringify({ text: val }));
+  inp.value = "";
+}
+
+async function refreshAppointments() {
+  const r = await fetch("/api/appointments");
+  const d = await r.json();
+  const body = document.getElementById("aptBody");
+  if (!d.appointments.length) return;
+  body.innerHTML = d.appointments.map(a =>
+    `<tr><td><b>${a.booking_id}</b></td><td>${a.patient_name}</td><td>${a.dob}</td><td>${a.reason}</td><td>${a.slot}</td></tr>`
+  ).join("");
+}
+</script>
+</body>
+</html>
